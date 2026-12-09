@@ -28,7 +28,10 @@ import type {
   CommentThreadClearing,
   PageCursor,
   PublishedVersion,
+  ProjectMemberRecord,
+  ProjectMemberRole,
   ProjectRecord,
+  ProjectVisibility,
   RegisteredAgentKind,
   RegisteredAgentPresence,
   RegisteredAgentRecord,
@@ -610,13 +613,35 @@ export interface SetProjectArchive {
   readonly projectId: string;
 }
 
+/** Values used to change one project's visibility. */
+export interface SetProjectVisibility {
+  readonly projectId: string;
+  readonly visibility: ProjectVisibility;
+}
+
+/** Values used to add or replace one project member. */
+export interface WriteProjectMember {
+  readonly createdAt: string;
+  readonly memberId: string;
+  readonly projectId: string;
+  readonly role: ProjectMemberRole;
+}
+
 /** Persistent project operations required by the project application service. */
 export interface ProjectRepository {
+  addProjectMember(command: WriteProjectMember): Promise<ProjectMemberRecord>;
   createProject(command: CreateProject): Promise<ProjectRecord>;
   findProject(projectId: string): Promise<ProjectRecord | null>;
+  findProjectMember(
+    projectId: string,
+    memberId: string,
+  ): Promise<ProjectMemberRecord | null>;
+  listProjectMembers(projectId: string): Promise<readonly ProjectMemberRecord[]>;
   listProjects(): Promise<readonly ProjectRecord[]>;
+  removeProjectMember(projectId: string, memberId: string): Promise<void>;
   renameProject(command: RenameProject): Promise<ProjectRecord>;
   setProjectArchive(command: SetProjectArchive): Promise<ProjectRecord>;
+  setProjectVisibility(command: SetProjectVisibility): Promise<ProjectRecord>;
 }
 
 export interface ArtifactRepository {

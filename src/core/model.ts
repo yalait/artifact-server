@@ -60,6 +60,33 @@ export const defaultProjectId = "prj_default";
 /** Initial label used for the project created with every installation. */
 export const defaultProjectName = "Default";
 
+/** How widely a project's artifacts are visible inside the installation. */
+export const projectVisibilitySettings = {
+  open: "open",
+  private: "private",
+} as const;
+
+export type ProjectVisibility =
+  (typeof projectVisibilitySettings)[keyof typeof projectVisibilitySettings];
+
+/** Membership roles inside a private project. */
+export const projectMemberRoles = {
+  editor: "editor",
+  manager: "manager",
+  viewer: "viewer",
+} as const;
+
+export type ProjectMemberRole =
+  (typeof projectMemberRoles)[keyof typeof projectMemberRoles];
+
+/** One member of a private project. */
+export interface ProjectMemberRecord {
+  readonly createdAt: string;
+  readonly memberId: string;
+  readonly projectId: string;
+  readonly role: ProjectMemberRole;
+}
+
 /** One project inside an Artifact Server installation. */
 export interface ProjectRecord {
   readonly archivedAt: string | null;
@@ -67,6 +94,7 @@ export interface ProjectRecord {
   readonly id: string;
   readonly installationId: string;
   readonly name: string;
+  readonly visibility: ProjectVisibility;
 }
 
 export interface ArtifactRecord {

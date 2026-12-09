@@ -14,13 +14,23 @@ import {
   ProjectNotFound,
   ProjectSelectionRequired,
 } from "../core/errors.js";
+import {hasCapability, isHumanAdministrator, principalCapabilities} from "../core/identity.js";
 import type {Principal} from "../core/identity.js";
-import type {ProjectRecord} from "../core/model.js";
+import {
+  projectMemberRoles,
+  projectVisibilitySettings,
+  type ProjectMemberRecord,
+  type ProjectMemberRole,
+  type ProjectRecord,
+  type ProjectVisibility,
+} from "../core/model.js";
 import type {
   CreateProject,
   IdGenerator,
   RenameProject,
   SetProjectArchive,
+  SetProjectVisibility,
+  WriteProjectMember,
 } from "../core/ports.js";
 
 const projectNameSchema = Schema.Trim.check(Schema.isLengthBetween(1, 120));
@@ -30,6 +40,22 @@ const decodeProjectName = Schema.decodeUnknownEffect(projectNameSchema);
 export interface CreateProjectCommand {
   readonly name: string;
   readonly principal: Principal;
+}
+
+/** Input for changing one project's visibility. */
+export interface SetProjectVisibilityCommand extends ReadProjectCommand {
+  readonly visibility: ProjectVisibility;
+}
+
+/** Input for adding one member to a private project. */
+export interface AddProjectMemberCommand extends ReadProjectCommand {
+  readonly memberId: string;
+  readonly role: ProjectMemberRole;
+}
+
+/** Input for removing one member from a project. */
+export interface RemoveProjectMemberCommand extends ReadProjectCommand {
+  readonly memberId: string;
 }
 
 /** Input for selecting one active project, with omission allowed for zero-setup use. */
@@ -61,6 +87,23 @@ export interface ProjectManagementRepository {
     readonly ProjectRecord[],
     ArtifactRepositoryFailure
   >;
+  readonly addProjectMember: (
+    command: WriteProjectMember,
+  ) => Effect.Effect<ProjectMemberRecord, ArtifactRepositoryFailure>;
+  readonly findProjectMember: (
+    projectId: string,
+    memberId: string,
+  ) => Effect.Effect<ProjectMemberRecord | null, ArtifactRepositoryFailure>;
+  readonly listProjectMembers: (
+    projectId: string,
+  ) => Effect.Effect<readonly ProjectMemberRecord[], ArtifactRepositoryFailure>;
+  readonly removeProjectMember: (
+    projectId: string,
+    memberId: string,
+  ) => Effect.Effect<void, ArtifactRepositoryFailure>;
+  readonly setProjectVisibility: (
+    command: SetProjectVisibility,
+  ) => Effect.Effect<ProjectRecord, ArtifactRepositoryFailure>;
   readonly renameProject: (
     command: RenameProject,
   ) => Effect.Effect<ProjectRecord, ProjectNotFound | ArtifactRepositoryFailure>;
@@ -103,8 +146,20 @@ interface ProjectManagementOperations {
   readonly listProjects: (
     principal: Principal,
   ) => Effect.Effect<readonly ProjectRecord[], ProjectManagementFailure>;
+  readonly addProjectMember: (
+    command: AddProjectMemberCommand,
+  ) => Effect.Effect<ProjectMemberRecord, ProjectManagementFailure>;
+  readonly listProjectMembers: (
+    command: ReadProjectCommand,
+  ) => Effect.Effect<readonly ProjectMemberRecord[], ProjectManagementFailure>;
+  readonly removeProjectMember: (
+    command: RemoveProjectMemberCommand,
+  ) => Effect.Effect<void, ProjectManagementFailure>;
   readonly renameProject: (
     command: RenameProjectCommand,
+  ) => Effect.Effect<ProjectRecord, ProjectManagementFailure>;
+  readonly setProjectVisibility: (
+    command: SetProjectVisibilityCommand,
   ) => Effect.Effect<ProjectRecord, ProjectManagementFailure>;
   readonly resolveActiveProject: (
     command: ResolveActiveProjectCommand,
@@ -136,6 +191,24 @@ function makeProjectManagementService(
   dependencies: ProjectManagementDependencies,
   authorization: AuthorizationOperations,
 ): ProjectManagementOperations {
+  const administersProjects = (principal: Principal): boolean =>
+    isHumanAdministrator(principal) ||
+    hasCapability(principal, principalCapabilities.manageProjects);
+
+  const requireMembership = Effect.fn(
+    "ProjectManagementService.requireMembership",
+  )(function*(principal: Principal, project: ProjectRecord) {
+    if (project.visibility === projectVisibilitySettings.open) return;
+    if (administersProjects(principal)) return;
+    const member = yield* dependencies.repository.findProjectMember(
+      project.id,
+      principal.id,
+    );
+    if (member === null) {
+      return yield* new ProjectNotFound({message: "The project does not exist."});
+    }
+  });
+
   const requireProject = Effect.fn("ProjectManagementService.requireProject")(
     function*(principal: Principal, projectId: string) {
       yield* authorization.requireProjectAccess(principal);
@@ -144,6 +217,7 @@ function makeProjectManagementService(
         project !== null &&
         project.installationId === dependencies.installationId
       ) {
+        yield* requireMembership(principal, project);
         yield* Effect.annotateCurrentSpan({"artifact.project.id": project.id});
         return project;
       }
@@ -154,7 +228,21 @@ function makeProjectManagementService(
   const listProjects = Effect.fn("ProjectManagementService.listProjects")(
     function*(principal: Principal) {
       yield* authorization.requireProjectAccess(principal);
-      return yield* dependencies.repository.listProjects();
+      const projects = yield* dependencies.repository.listProjects();
+      if (administersProjects(principal)) return projects;
+      const visible: ProjectRecord[] = [];
+      for (const project of projects) {
+        if (project.visibility === projectVisibilitySettings.open) {
+          visible.push(project);
+          continue;
+        }
+        const member = yield* dependencies.repository.findProjectMember(
+          project.id,
+          principal.id,
+        );
+        if (member !== null) visible.push(project);
+      }
+      return visible;
     },
   );
 
@@ -201,6 +289,7 @@ function makeProjectManagementService(
         id: dependencies.ids.projectId(),
         installationId: dependencies.installationId,
         name,
+        visibility: projectVisibilitySettings.open,
       });
       yield* Effect.annotateCurrentSpan({"artifact.project.id": project.id});
       return project;
@@ -254,13 +343,73 @@ function makeProjectManagementService(
     return yield* setProjectArchive(command, null);
   });
 
+  const requireMemberManagement = Effect.fn(
+    "ProjectManagementService.requireMemberManagement",
+  )(function*(principal: Principal, project: ProjectRecord) {
+    if (administersProjects(principal)) return;
+    const member = yield* dependencies.repository.findProjectMember(
+      project.id,
+      principal.id,
+    );
+    if (member?.role === projectMemberRoles.manager) return;
+    return yield* new ProjectNotFound({message: "The project does not exist."});
+  });
+
+  const setProjectVisibility = Effect.fn(
+    "ProjectManagementService.setProjectVisibility",
+  )(function*(command: SetProjectVisibilityCommand) {
+    yield* authorization.requireProjectManagement(command.principal);
+    const project = yield* requireProject(command.principal, command.projectId);
+    if (project.visibility === command.visibility) return project;
+    return yield* dependencies.repository.setProjectVisibility({
+      projectId: project.id,
+      visibility: command.visibility,
+    });
+  });
+
+  const listProjectMembers = Effect.fn(
+    "ProjectManagementService.listProjectMembers",
+  )(function*(command: ReadProjectCommand) {
+    const project = yield* requireProject(command.principal, command.projectId);
+    yield* requireMemberManagement(command.principal, project);
+    return yield* dependencies.repository.listProjectMembers(project.id);
+  });
+
+  const addProjectMember = Effect.fn(
+    "ProjectManagementService.addProjectMember",
+  )(function*(command: AddProjectMemberCommand) {
+    const project = yield* requireProject(command.principal, command.projectId);
+    yield* requireMemberManagement(command.principal, project);
+    return yield* dependencies.repository.addProjectMember({
+      createdAt: DateTime.formatIso(yield* dependencies.clock.now),
+      memberId: command.memberId,
+      projectId: project.id,
+      role: command.role,
+    });
+  });
+
+  const removeProjectMember = Effect.fn(
+    "ProjectManagementService.removeProjectMember",
+  )(function*(command: RemoveProjectMemberCommand) {
+    const project = yield* requireProject(command.principal, command.projectId);
+    yield* requireMemberManagement(command.principal, project);
+    yield* dependencies.repository.removeProjectMember(
+      project.id,
+      command.memberId,
+    );
+  });
+
   return ProjectManagementService.of({
+    addProjectMember,
     archiveProject,
     createProject,
     getProject,
+    listProjectMembers,
     listProjects,
+    removeProjectMember,
     renameProject,
     resolveActiveProject,
+    setProjectVisibility,
     unarchiveProject,
   });
 }

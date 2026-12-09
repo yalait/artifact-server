@@ -60,6 +60,7 @@ import {
   defaultProjectId,
   defaultProjectName,
   type PublishedVersion,
+  type ProjectMemberRecord,
   type ProjectRecord,
   type RegisteredAgentPresence,
   type RegisteredAgentRecord,
@@ -104,10 +105,12 @@ import type {
   RenameProject,
   RestoreArtifactVersion,
   SetProjectArchive,
+  SetProjectVisibility,
   StagedUploadGrantRecord,
   StagedUploadRepository,
   UpdateCommentReply,
   UpdateCommentThread,
+  WriteProjectMember,
 } from "../core/ports.js";
 import {principalKinds, type PrincipalKind} from "../core/identity.js";
 import type {
@@ -365,6 +368,13 @@ const projectRowSchema = z.object({
   id: z.string(),
   installationId: z.string(),
   name: z.string(),
+  visibility: z.enum(["open", "private"]),
+});
+const projectMemberRowSchema = z.object({
+  createdAt: z.string(),
+  memberId: z.string(),
+  projectId: z.string(),
+  role: z.enum(["viewer", "editor", "manager"]),
 });
 const projectGitHistorySettingRowSchema = z.object({
   enabled: z.boolean(),
@@ -571,7 +581,8 @@ export class PostgresArtifactRepository implements
           ${command.createdAt}, ${command.archivedAt}
         ) ON CONFLICT (installation_id, id) DO NOTHING
         RETURNING installation_id AS "installationId", id, name,
-          created_at AS "createdAt", archived_at AS "archivedAt"`;
+          created_at AS "createdAt", archived_at AS "archivedAt",
+          visibility`;
     }));
     const project = projectRowSchema.nullable().parse(rows[0] ?? null);
     if (project === null) {
@@ -590,7 +601,8 @@ export class PostgresArtifactRepository implements
       const sql = yield* SqlClient;
       const rows = yield* sql.unsafe<object>(
         `SELECT installation_id AS "installationId", id, name,
-          created_at AS "createdAt", archived_at AS "archivedAt"
+          created_at AS "createdAt", archived_at AS "archivedAt",
+          visibility
          FROM projects
          WHERE installation_id = $1
          ORDER BY created_at, id`,
@@ -1201,7 +1213,8 @@ export class PostgresArtifactRepository implements
       return yield* sql`UPDATE projects SET name = ${command.name}
         WHERE installation_id = ${installationId} AND id = ${command.projectId}
         RETURNING installation_id AS "installationId", id, name,
-          created_at AS "createdAt", archived_at AS "archivedAt"`;
+          created_at AS "createdAt", archived_at AS "archivedAt",
+          visibility`;
     }));
     const project = projectRowSchema.nullable().parse(rows[0] ?? null);
     if (project === null) {
@@ -1217,7 +1230,8 @@ export class PostgresArtifactRepository implements
       return yield* sql`UPDATE projects SET archived_at = ${command.archivedAt}
         WHERE installation_id = ${installationId} AND id = ${command.projectId}
         RETURNING installation_id AS "installationId", id, name,
-          created_at AS "createdAt", archived_at AS "archivedAt"`;
+          created_at AS "createdAt", archived_at AS "archivedAt",
+          visibility`;
     }));
     const project = projectRowSchema.nullable().parse(rows[0] ?? null);
     if (project === null) {
@@ -1226,9 +1240,94 @@ export class PostgresArtifactRepository implements
     return project;
   }
 
+  async setProjectVisibility(
+    command: SetProjectVisibility,
+  ): Promise<ProjectRecord> {
+    const installationId = this.#installationId;
+    const rows = await this.#database.run(Effect.gen(function*() {
+      const sql = yield* SqlClient;
+      return yield* sql`UPDATE projects SET visibility = ${command.visibility}
+        WHERE installation_id = ${installationId} AND id = ${command.projectId}
+        RETURNING installation_id AS "installationId", id, name,
+          created_at AS "createdAt", archived_at AS "archivedAt", visibility`;
+    }));
+    const project = projectRowSchema.nullable().parse(rows[0] ?? null);
+    if (project === null) {
+      throw new ProjectNotFound({message: "The project does not exist."});
+    }
+    return project;
+  }
+
+  async listProjectMembers(
+    projectId: string,
+  ): Promise<readonly ProjectMemberRecord[]> {
+    const installationId = this.#installationId;
+    return this.#database.run(Effect.gen(function*() {
+      const sql = yield* SqlClient;
+      const rows = yield* sql.unsafe<object>(
+        `SELECT project_id AS "projectId", member_id AS "memberId", role,
+          created_at AS "createdAt"
+         FROM project_members
+         WHERE installation_id = $1 AND project_id = $2
+         ORDER BY created_at, member_id`,
+        [installationId, projectId],
+      );
+      return projectMemberRowSchema.array().parse(rows);
+    }));
+  }
+
+  async findProjectMember(
+    projectId: string,
+    memberId: string,
+  ): Promise<ProjectMemberRecord | null> {
+    const installationId = this.#installationId;
+    return this.#database.run(Effect.gen(function*() {
+      const sql = yield* SqlClient;
+      const rows = yield* sql.unsafe<object>(
+        `SELECT project_id AS "projectId", member_id AS "memberId", role,
+          created_at AS "createdAt"
+         FROM project_members
+         WHERE installation_id = $1 AND project_id = $2 AND member_id = $3`,
+        [installationId, projectId, memberId],
+      );
+      return projectMemberRowSchema.nullable().parse(rows[0] ?? null);
+    }));
+  }
+
+  async addProjectMember(
+    command: WriteProjectMember,
+  ): Promise<ProjectMemberRecord> {
+    const installationId = this.#installationId;
+    const rows = await this.#database.run(Effect.gen(function*() {
+      const sql = yield* SqlClient;
+      return yield* sql`INSERT INTO project_members (
+          installation_id, project_id, member_id, role, created_at
+        ) VALUES (
+          ${installationId}, ${command.projectId}, ${command.memberId},
+          ${command.role}, ${command.createdAt}
+        ) ON CONFLICT (installation_id, project_id, member_id) DO UPDATE
+          SET role = EXCLUDED.role
+        RETURNING project_id AS "projectId", member_id AS "memberId", role,
+          created_at AS "createdAt"`;
+    }));
+    return projectMemberRowSchema.parse(rows[0]);
+  }
+
+  async removeProjectMember(
+    projectId: string,
+    memberId: string,
+  ): Promise<void> {
+    const installationId = this.#installationId;
+    await this.#database.run(Effect.gen(function*() {
+      const sql = yield* SqlClient;
+      yield* sql`DELETE FROM project_members
+        WHERE installation_id = ${installationId}
+          AND project_id = ${projectId} AND member_id = ${memberId}`;
+    }));
+  }
+
   /** The owning Postgres database closes the process pool. */
   close(): void {}
-
   async assertPublicationSourceReady(
     source: PublicationSource,
     manifestDigest: string,
@@ -1757,6 +1856,7 @@ export class PostgresArtifactRepository implements
           project.name AS "projectName",
           project.created_at AS "projectCreatedAt",
           project.archived_at AS "projectArchivedAt",
+          project.visibility AS "projectVisibility",
           version.id AS "versionId",
           version.number AS "versionNumber",
           version.manifest_digest AS "manifestDigest",
@@ -2165,6 +2265,7 @@ export class PostgresArtifactRepository implements
       const rows = yield* sql`SELECT upload.grant_digest AS "grantDigest",
           upload.principal_id AS "principalId",
           project.archived_at AS "projectArchivedAt",
+          project.visibility AS "projectVisibility",
           upload.project_id AS "projectId"
         FROM staged_uploads AS upload
         JOIN projects AS project
@@ -3380,7 +3481,8 @@ export class PostgresArtifactRepository implements
       const sql = yield* SqlClient;
       const rows = yield* sql.unsafe<object>(
         `SELECT installation_id AS "installationId", id, name,
-          created_at AS "createdAt", archived_at AS "archivedAt"
+          created_at AS "createdAt", archived_at AS "archivedAt",
+          visibility
          FROM projects
          WHERE installation_id = $1 AND id = $2`,
         [installationId, projectId],

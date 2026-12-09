@@ -436,6 +436,26 @@ export function createApplicationLayer(
             ? cause
             : repositoryFailure("setProjectArchive", cause),
       }),
+      setProjectVisibility: (command) => Effect.tryPromise({
+        try: () => adapters.repository.setProjectVisibility(command),
+        catch: (cause) => repositoryFailure("setProjectVisibility", cause),
+      }),
+      listProjectMembers: (projectId) => Effect.tryPromise({
+        try: () => adapters.repository.listProjectMembers(projectId),
+        catch: (cause) => repositoryFailure("listProjectMembers", cause),
+      }),
+      findProjectMember: (projectId, memberId) => Effect.tryPromise({
+        try: () => adapters.repository.findProjectMember(projectId, memberId),
+        catch: (cause) => repositoryFailure("findProjectMember", cause),
+      }),
+      addProjectMember: (command) => Effect.tryPromise({
+        try: () => adapters.repository.addProjectMember(command),
+        catch: (cause) => repositoryFailure("addProjectMember", cause),
+      }),
+      removeProjectMember: (projectId, memberId) => Effect.tryPromise({
+        try: () => adapters.repository.removeProjectMember(projectId, memberId),
+        catch: (cause) => repositoryFailure("removeProjectMember", cause),
+      }),
     },
   };
   const projectGitHistoryDependencies: ProjectGitHistoryDependencies = {

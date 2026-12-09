@@ -26,6 +26,7 @@ export const publicLinkInventoryRowSchema = z.object({
   projectCreatedAt: z.string(),
   projectId: z.string(),
   projectName: z.string(),
+  projectVisibility: z.enum(["open", "private"]),
   publisherPrincipalId: z.string(),
   routingMode: z.enum([routingModes.static, routingModes.spa]),
   versionCreatedAt: z.string(),
@@ -66,6 +67,7 @@ export function publicLinkPageFromRows(
         id: row.projectId,
         installationId: row.installationId,
         name: row.projectName,
+        visibility: row.projectVisibility,
       },
     };
   });

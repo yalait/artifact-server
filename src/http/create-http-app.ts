@@ -109,6 +109,7 @@ import {
   dispatchedThreadFilters,
   type ManifestEntry,
   type PageCursor,
+  type ProjectRecord,
   type PublishedVersion,
   type RegisteredAgentRecord,
   type SourceBindingRecord,
@@ -176,6 +177,14 @@ const createProjectSchema = z.object({
   name: z.string().trim().min(1).max(120),
 }).strict();
 const renameProjectSchema = createProjectSchema;
+const patchProjectSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  visibility: z.enum(["open", "private"]).optional(),
+}).strict();
+const projectMemberSchema = z.object({
+  memberId: z.string().trim().min(1).max(200),
+  role: z.enum(["viewer", "editor", "manager"]),
+}).strict();
 const setProjectGitHistorySchema = z.discriminatedUnion("enabled", [
   z.object({enabled: z.literal(false)}).strict(),
   z.object({
@@ -1563,19 +1572,94 @@ export function createHttpApp(
     "/api/v1/projects/:projectId",
     boundedJsonBody,
     async (context) => {
-      const body = renameProjectSchema.parse(await context.req.json());
-      const project = await runHttpApplicationEffect(
+      const body = patchProjectSchema.parse(await context.req.json());
+      const projectId = projectIdSchema.parse(context.req.param("projectId"));
+      const principal = context.get("principal");
+      let project: ProjectRecord;
+      if (body.name !== undefined) {
+        project = await runHttpApplicationEffect(
+          context,
+          dependencies,
+          ProjectManagementService.use((management) =>
+            management.renameProject({name: body.name as string, principal, projectId})
+          ),
+        );
+      } else {
+        project = await runHttpApplicationEffect(
+          context,
+          dependencies,
+          ProjectManagementService.use((management) =>
+            management.getProject({principal, projectId})
+          ),
+        );
+      }
+      if (body.visibility !== undefined) {
+        project = await runHttpApplicationEffect(
+          context,
+          dependencies,
+          ProjectManagementService.use((management) =>
+            management.setProjectVisibility({
+              principal,
+              projectId,
+              visibility: body.visibility as "open" | "private",
+            })
+          ),
+        );
+      }
+      return context.json({project});
+    },
+  );
+
+  app.get("/api/v1/projects/:projectId/members", async (context) => {
+    const members = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      ProjectManagementService.use((management) =>
+        management.listProjectMembers({
+          principal: context.get("principal"),
+          projectId: projectIdSchema.parse(context.req.param("projectId")),
+        })
+      ),
+    );
+    return context.json({members});
+  });
+
+  app.post(
+    "/api/v1/projects/:projectId/members",
+    boundedJsonBody,
+    async (context) => {
+      const body = projectMemberSchema.parse(await context.req.json());
+      const member = await runHttpApplicationEffect(
         context,
         dependencies,
         ProjectManagementService.use((management) =>
-          management.renameProject({
-            name: body.name,
+          management.addProjectMember({
+            memberId: body.memberId,
+            principal: context.get("principal"),
+            projectId: projectIdSchema.parse(context.req.param("projectId")),
+            role: body.role,
+          })
+        ),
+      );
+      return context.json({member}, 201);
+    },
+  );
+
+  app.delete(
+    "/api/v1/projects/:projectId/members/:memberId",
+    async (context) => {
+      await runHttpApplicationEffect(
+        context,
+        dependencies,
+        ProjectManagementService.use((management) =>
+          management.removeProjectMember({
+            memberId: context.req.param("memberId"),
             principal: context.get("principal"),
             projectId: projectIdSchema.parse(context.req.param("projectId")),
           })
         ),
       );
-      return context.json({project});
+      return context.body(null, 204);
     },
   );
 

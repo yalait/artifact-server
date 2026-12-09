@@ -111,6 +111,8 @@ import type {
   RenameProject,
   RestoreArtifactVersion,
   SetProjectArchive,
+  SetProjectVisibility,
+  WriteProjectMember,
   StagedUploadRepository,
   UpdateCommentReply,
   UpdateCommentThread,
@@ -176,6 +178,13 @@ const projectRowSchema = z.object({
   id: z.string(),
   installationId: z.string(),
   name: z.string(),
+  visibility: z.enum(["open", "private"]),
+});
+const projectMemberRowSchema = z.object({
+  createdAt: z.string(),
+  memberId: z.string(),
+  projectId: z.string(),
+  role: z.enum(["viewer", "editor", "manager"]),
 });
 const projectGitHistorySettingRowSchema = z.object({
   enabled: z.union([z.literal(0), z.literal(1)]).transform((value) => value === 1),
@@ -670,7 +679,7 @@ export function createD1ArtifactRepository(
   const readProjectOrNull = async (projectId: string): Promise<ProjectRecord | null> => {
     const row = await database.prepare(`
       SELECT id, installation_id AS installationId, name,
-        created_at AS createdAt, archived_at AS archivedAt
+        created_at AS createdAt, archived_at AS archivedAt, visibility
       FROM projects WHERE installation_id = ? AND id = ?
     `).bind(installationId, projectId).first<z.input<typeof projectRowSchema>>();
     return row === null ? null : projectRowSchema.parse(row);
@@ -1502,7 +1511,7 @@ export function createD1ArtifactRepository(
     listProjects: async () => {
       const result = await database.prepare(`
         SELECT id, installation_id AS installationId, name,
-          created_at AS createdAt, archived_at AS archivedAt
+          created_at AS createdAt, archived_at AS archivedAt, visibility
         FROM projects WHERE installation_id = ? ORDER BY created_at, id
       `).bind(installationId).all<z.input<typeof projectRowSchema>>();
       return result.results.map((row) => projectRowSchema.parse(row));
@@ -2114,6 +2123,47 @@ export function createD1ArtifactRepository(
       `).bind(command.archivedAt, installationId, command.projectId).run();
       if (result.meta.changes !== 1) throw new ProjectNotFound({message: "The project does not exist."});
       return readProject(command.projectId);
+    },
+    setProjectVisibility: async (command: SetProjectVisibility) => {
+      const result = await database.prepare(`
+        UPDATE projects SET visibility = ? WHERE installation_id = ? AND id = ?
+      `).bind(command.visibility, installationId, command.projectId).run();
+      if (result.meta.changes !== 1) throw new ProjectNotFound({message: "The project does not exist."});
+      return readProject(command.projectId);
+    },
+    listProjectMembers: async (projectId: string) => {
+      const result = await database.prepare(`
+        SELECT project_id AS projectId, member_id AS memberId, role,
+          created_at AS createdAt
+        FROM project_members WHERE project_id = ? ORDER BY created_at, member_id
+      `).bind(projectId).all<z.input<typeof projectMemberRowSchema>>();
+      return result.results.map((row) => projectMemberRowSchema.parse(row));
+    },
+    findProjectMember: async (projectId: string, memberId: string) => {
+      const row = await database.prepare(`
+        SELECT project_id AS projectId, member_id AS memberId, role,
+          created_at AS createdAt
+        FROM project_members WHERE project_id = ? AND member_id = ?
+      `).bind(projectId, memberId).first<z.input<typeof projectMemberRowSchema>>();
+      return row === null ? null : projectMemberRowSchema.parse(row);
+    },
+    addProjectMember: async (command: WriteProjectMember) => {
+      await database.prepare(`
+        INSERT INTO project_members (project_id, member_id, role, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (project_id, member_id) DO UPDATE SET role = excluded.role
+      `).bind(command.projectId, command.memberId, command.role, command.createdAt).run();
+      return projectMemberRowSchema.parse({
+        projectId: command.projectId,
+        memberId: command.memberId,
+        role: command.role,
+        createdAt: command.createdAt,
+      });
+    },
+    removeProjectMember: async (projectId: string, memberId: string) => {
+      await database.prepare(
+        "DELETE FROM project_members WHERE project_id = ? AND member_id = ?",
+      ).bind(projectId, memberId).run();
     },
 
     createStagedUpload: async (command: CreateStagedUpload) => {

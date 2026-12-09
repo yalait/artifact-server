@@ -68,6 +68,7 @@ import {
   type ManifestEntry,
   type PageCursor,
   type PublishedVersion,
+  type ProjectMemberRecord,
   type ProjectRecord,
   type RegisteredAgentPresence,
   type RegisteredAgentRecord,
@@ -116,8 +117,10 @@ import type {
   PublicationSource,
   ProjectRepository,
   RenameProject,
+  WriteProjectMember,
   RestoreArtifactVersion,
   SetProjectArchive,
+  SetProjectVisibility,
   SourceBindingRepository,
   SourceBindingWrite,
   StagedUploadGrantRecord,
@@ -350,6 +353,13 @@ const projectRowSchema = z.object({
   id: z.string(),
   installationId: z.string(),
   name: z.string(),
+  visibility: z.enum(["open", "private"]),
+});
+const projectMemberRowSchema = z.object({
+  createdAt: z.string(),
+  memberId: z.string(),
+  projectId: z.string(),
+  role: z.enum(["viewer", "editor", "manager"]),
 });
 const projectGitHistorySettingRowSchema = z.object({
   enabled: z.union([z.literal(0), z.literal(1)]).transform((value) => value === 1),
@@ -602,7 +612,7 @@ export class SqliteArtifactRepository implements
     return Promise.resolve().then(() => projectRowSchema.array().parse(
       this.#database.prepare(`
         SELECT id, installation_id AS installationId, name,
-          created_at AS createdAt, archived_at AS archivedAt
+          created_at AS createdAt, archived_at AS archivedAt, visibility
         FROM projects
         ORDER BY created_at, id
       `).all(),
@@ -1167,6 +1177,72 @@ export class SqliteArtifactRepository implements
         throw new ProjectNotFound({message: "The project does not exist."});
       }
       return this.#readProject(command.projectId);
+    });
+  }
+
+  setProjectVisibility(
+    command: SetProjectVisibility,
+  ): Promise<ProjectRecord> {
+    return Promise.resolve().then(() => {
+      const result = this.#database.prepare(
+        "UPDATE projects SET visibility = ? WHERE id = ?",
+      ).run(command.visibility, command.projectId);
+      if (result.changes !== 1) {
+        throw new ProjectNotFound({message: "The project does not exist."});
+      }
+      return this.#readProject(command.projectId);
+    });
+  }
+
+  listProjectMembers(projectId: string): Promise<readonly ProjectMemberRecord[]> {
+    return Promise.resolve().then(() => projectMemberRowSchema.array().parse(
+      this.#database.prepare(`
+        SELECT project_id AS projectId, member_id AS memberId, role,
+          created_at AS createdAt
+        FROM project_members
+        WHERE project_id = ?
+        ORDER BY created_at, member_id
+      `).all(projectId),
+    ));
+  }
+
+  findProjectMember(
+    projectId: string,
+    memberId: string,
+  ): Promise<ProjectMemberRecord | null> {
+    return Promise.resolve().then(() => projectMemberRowSchema.nullable().parse(
+      this.#database.prepare(`
+        SELECT project_id AS projectId, member_id AS memberId, role,
+          created_at AS createdAt
+        FROM project_members
+        WHERE project_id = ? AND member_id = ?
+      `).get(projectId, memberId) ?? null,
+    ));
+  }
+
+  addProjectMember(command: WriteProjectMember): Promise<ProjectMemberRecord> {
+    return Promise.resolve().then(() => {
+      this.#database.prepare(`
+        INSERT INTO project_members (project_id, member_id, role, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (project_id, member_id) DO UPDATE SET role = excluded.role
+      `).run(command.projectId, command.memberId, command.role, command.createdAt);
+      return projectMemberRowSchema.parse(
+        this.#database.prepare(`
+          SELECT project_id AS projectId, member_id AS memberId, role,
+            created_at AS createdAt
+          FROM project_members
+          WHERE project_id = ? AND member_id = ?
+        `).get(command.projectId, command.memberId),
+      );
+    });
+  }
+
+  removeProjectMember(projectId: string, memberId: string): Promise<void> {
+    return Promise.resolve().then(() => {
+      this.#database.prepare(
+        "DELETE FROM project_members WHERE project_id = ? AND member_id = ?",
+      ).run(projectId, memberId);
     });
   }
 
@@ -1945,6 +2021,7 @@ export class SqliteArtifactRepository implements
             project.name AS projectName,
             project.created_at AS projectCreatedAt,
             project.archived_at AS projectArchivedAt,
+            project.visibility AS projectVisibility,
             version.id AS versionId,
             version.number AS versionNumber,
             version.manifest_digest AS manifestDigest,
@@ -2416,6 +2493,7 @@ export class SqliteArtifactRepository implements
           `SELECT upload.grant_digest AS grantDigest,
             upload.principal_id AS principalId,
             project.archived_at AS projectArchivedAt,
+            project.visibility AS projectVisibility,
             upload.project_id AS projectId
           FROM staged_uploads AS upload
           JOIN projects AS project ON project.id = upload.project_id
@@ -5527,6 +5605,7 @@ export class SqliteArtifactRepository implements
       | "content_sessions"
       | "git_history_project_settings"
       | "idempotency_records"
+      | "projects"
       | "staged_uploads"
       | "versions",
   ): readonly string[] {
@@ -5714,7 +5793,7 @@ export class SqliteArtifactRepository implements
   #readProjectOrNull(projectId: string): ProjectRecord | null {
     const row = this.#database.prepare(`
       SELECT id, installation_id AS installationId, name,
-        created_at AS createdAt, archived_at AS archivedAt
+        created_at AS createdAt, archived_at AS archivedAt, visibility
       FROM projects
       WHERE id = ?
     `).get(projectId);

@@ -104,6 +104,13 @@ const projectSchema = z.object({
   id: z.string(),
   installationId: z.string(),
   name: z.string(),
+  visibility: z.enum(["open", "private"]),
+});
+const projectMemberSchema = z.object({
+  createdAt: z.string(),
+  memberId: z.string(),
+  projectId: z.string(),
+  role: z.enum(["viewer", "editor", "manager"]),
 });
 const projectGitHistorySettingSchema = z.object({
   enabled: z.boolean(),
@@ -197,6 +204,8 @@ export type Principal = z.infer<typeof principalSchema>;
 export type Session = z.infer<typeof sessionSchema>;
 export type AccessContext = z.infer<typeof accessContextSchema>;
 export type Project = z.infer<typeof projectSchema>;
+export type ProjectMember = z.infer<typeof projectMemberSchema>;
+export type ProjectMemberRole = ProjectMember["role"];
 export type ProjectGitHistorySetting = z.infer<typeof projectGitHistorySettingSchema>;
 export type ProjectGitHistoryEstimate = z.infer<typeof projectGitHistoryEstimateSchema>;
 export type Artifact = z.infer<typeof artifactSchema>;
@@ -813,6 +822,12 @@ async function requestText(path: string): Promise<string> {
   return await response.text();
 }
 
+async function requestEmpty(path: string, init?: RequestInit): Promise<void> {
+  const response = await fetch(path, { ...init, credentials: "same-origin" });
+  notifySessionExpiry(response);
+  if (!response.ok) throw await parseFailure(response);
+}
+
 async function requestHead(path: string): Promise<void> {
   const response = await fetch(path, {
     credentials: "same-origin",
@@ -916,6 +931,39 @@ export const api = {
       method: "PATCH",
     },
   ).then(({ project }) => project),
+  setProjectVisibility: (
+    projectId: string,
+    visibility: "open" | "private",
+  ) => request(
+    z.object({ project: projectSchema }),
+    `/api/v1/projects/${encodeURIComponent(projectId)}`,
+    {
+      body: JSON.stringify({ visibility }),
+      headers: mutationHeaders(),
+      method: "PATCH",
+    },
+  ).then(({ project }) => project),
+  projectMembers: (projectId: string) => request(
+    z.object({ members: z.array(projectMemberSchema) }),
+    `/api/v1/projects/${encodeURIComponent(projectId)}/members`,
+  ).then(({ members }) => members),
+  addProjectMember: (
+    projectId: string,
+    memberId: string,
+    role: "viewer" | "editor" | "manager",
+  ) => request(
+    z.object({ member: projectMemberSchema }),
+    `/api/v1/projects/${encodeURIComponent(projectId)}/members`,
+    {
+      body: JSON.stringify({ memberId, role }),
+      headers: mutationHeaders(),
+      method: "POST",
+    },
+  ).then(({ member }) => member),
+  removeProjectMember: (projectId: string, memberId: string) => requestEmpty(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}`,
+    { headers: mutationHeaders(), method: "DELETE" },
+  ),
   archiveProject: (projectId: string) => request(
     z.object({ project: projectSchema }),
     `/api/v1/projects/${encodeURIComponent(projectId)}/archive`,

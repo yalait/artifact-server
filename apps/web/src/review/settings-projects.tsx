@@ -3,9 +3,12 @@ import {useEffect, useState} from "react";
 import {
   api,
   type DeploymentCapabilities,
+  type InstallationMember,
   type Project,
   type ProjectGitHistoryEstimate,
   type ProjectGitHistorySetting,
+  type ProjectMember,
+  type ProjectMemberRole,
 } from "@/api/client";
 import {ErrorPanel, PageHeader, StatePanel, StatusBadge} from "@/components/product";
 import {Button, ButtonLink} from "@/components/ui/button";
@@ -186,6 +189,10 @@ export function SettingsProject({
   const [error, setError] = useState<Error | null>(null);
   const [gitSetting, setGitSetting] = useState<ProjectGitHistorySetting | null>(null);
   const [gitEstimate, setGitEstimate] = useState<ProjectGitHistoryEstimate | null>(null);
+  const [members, setMembers] = useState<readonly ProjectMember[]>([]);
+  const [installationMembers, setInstallationMembers] = useState<readonly InstallationMember[]>([]);
+  const [memberToAdd, setMemberToAdd] = useState("");
+  const [memberRole, setMemberRole] = useState<ProjectMemberRole>("editor");
 
   useEffect(() => {
     setName(project?.name ?? "");
@@ -213,6 +220,30 @@ export function SettingsProject({
       current = false;
     };
   }, [gitHistory.provider, project]);
+
+  useEffect(() => {
+    if (project === null || !canManage) return undefined;
+    let current = true;
+    void (async (): Promise<void> => {
+      try {
+        const [projectMembers, allMembers] = await Promise.all([
+          api.projectMembers(project.id),
+          api.members(),
+        ]);
+        if (current) {
+          setMembers(projectMembers);
+          setInstallationMembers(allMembers);
+        }
+      } catch (caught) {
+        if (current) {
+          setError(caught instanceof Error ? caught : new Error("Project access could not be loaded."));
+        }
+      }
+    })();
+    return () => {
+      current = false;
+    };
+  }, [canManage, project]);
 
   if (project === null) {
     return (
@@ -282,6 +313,49 @@ export function SettingsProject({
     }
   };
 
+  const changeVisibility = async (): Promise<void> => {
+    setPending(true);
+    setError(null);
+    try {
+      await api.setProjectVisibility(
+        project.id,
+        project.visibility === "private" ? "open" : "private",
+      );
+      await onProjectsChanged();
+      setMembers(await api.projectMembers(project.id));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught : new Error("Visibility update failed."));
+    } finally {
+      setPending(false);
+    }
+  };
+  const addMember = async (): Promise<void> => {
+    if (memberToAdd === "") return;
+    setPending(true);
+    setError(null);
+    try {
+      await api.addProjectMember(project.id, memberToAdd, memberRole);
+      setMembers(await api.projectMembers(project.id));
+      setMemberToAdd("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught : new Error("Member update failed."));
+    } finally {
+      setPending(false);
+    }
+  };
+  const removeMember = async (memberId: string): Promise<void> => {
+    setPending(true);
+    setError(null);
+    try {
+      await api.removeProjectMember(project.id, memberId);
+      setMembers(await api.projectMembers(project.id));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught : new Error("Member removal failed."));
+    } finally {
+      setPending(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-8">
       <PageHeader
@@ -330,6 +404,103 @@ export function SettingsProject({
           <dt className="text-muted-foreground">Created</dt>
           <dd>{formatTimestamp(project.createdAt)}</dd>
         </dl>
+      </section>
+
+      <section className="grid gap-5 border p-5 sm:p-6" aria-labelledby="project-access-heading">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="font-heading text-lg font-semibold" id="project-access-heading">Access</h2>
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
+              Open projects are visible to every installation member. Private projects are visible only to the members listed here and to administrators.
+            </p>
+          </div>
+          <StatusBadge tone={project.visibility === "private" ? "primary" : "neutral"}>
+            {project.visibility}
+          </StatusBadge>
+        </div>
+        <div>
+          <Button
+            disabled={!canManage || pending}
+            onClick={() => void changeVisibility()}
+            type="button"
+            variant="outline"
+          >
+            {project.visibility === "private" ? "Make open" : "Make private"}
+          </Button>
+        </div>
+        {project.visibility === "private" ? (
+          <div className="grid gap-4">
+            <h3 className="font-heading text-base font-semibold">Members</h3>
+            {members.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No members yet.</p>
+            ) : (
+              <ul className="grid gap-2">
+                {members.map((member) => {
+                  const account = installationMembers.find((candidate) => candidate.id === member.memberId);
+                  return (
+                    <li className="flex flex-wrap items-center justify-between gap-2 border p-3" key={member.memberId}>
+                      <span className="text-sm">
+                        {account === undefined
+                          ? member.memberId
+                          : `${account.displayName} <${account.email}>`}
+                        <span className="ml-2 text-muted-foreground">({member.role})</span>
+                      </span>
+                      <Button
+                        disabled={!canManage || pending}
+                        onClick={() => void removeMember(member.memberId)}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        Remove
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <div className="grid max-w-xl gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end">
+              <div className="grid gap-2">
+                <Label htmlFor="settings-project-member">Installation member</Label>
+                <select
+                  className="h-9 border bg-transparent px-2 text-sm"
+                  disabled={!canManage || pending}
+                  id="settings-project-member"
+                  onChange={(event) => setMemberToAdd(event.currentTarget.value)}
+                  value={memberToAdd}
+                >
+                  <option value="">Select a member</option>
+                  {installationMembers.map((candidate) => (
+                    <option key={candidate.id} value={candidate.id}>
+                      {candidate.email}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="settings-project-role">Role</Label>
+                <select
+                  className="h-9 border bg-transparent px-2 text-sm"
+                  disabled={!canManage || pending}
+                  id="settings-project-role"
+                  onChange={(event) => setMemberRole(event.currentTarget.value as ProjectMemberRole)}
+                  value={memberRole}
+                >
+                  <option value="viewer">viewer</option>
+                  <option value="editor">editor</option>
+                  <option value="manager">manager</option>
+                </select>
+              </div>
+              <Button
+                disabled={!canManage || pending || memberToAdd === ""}
+                onClick={() => void addMember()}
+                type="button"
+              >
+                Add
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </section>
 
       {gitHistory.provider === null ? null : (

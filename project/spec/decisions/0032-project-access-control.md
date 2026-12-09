@@ -84,6 +84,9 @@ application layer so SQLite, Postgres, and D1 behave the same.
 
 ## Conformance
 
+Amends PRJ-003: projects keep installation membership as the default, and a
+private project adds an explicit member list on top of it.
+
 - `PRJ-010-B`: a member of a private project reads and publishes inside it, and
   cannot see artifacts of another private project.
 - `PRJ-010-F`: a non-member request for a private project artifact, version,

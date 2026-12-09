@@ -180,6 +180,34 @@ requirements:
     depends_on: [PRJ-001, AUTH-001, VER-001]
     evidence: []
 
+  - id: PRJ-010
+    kind: security
+    behavior: A project is either open or private; a private project carries an explicit member list with viewer, editor, or manager roles, and only its members and installation administrators reach its artifacts, versions, comments, uploads, and content sessions.
+    owner: project-core
+    source: {file: artifact-server-product-spec.html, anchor: artifact}
+    acceptance:
+      behavior: {id: PRJ-010-B, description: "Switch a project to private, add a member with a role, and read and publish inside it as that member."}
+      failure: {id: PRJ-010-F, description: "A non-member request for a private project's project, artifact, version, comment, upload, or content session returns 404 without revealing whether the identifier exists."}
+    deployments: *all
+    status: proposed
+    proof_gap: The current local test covers project read, project listing, member listing, and member add and remove over HTTP; it does not cover artifact, version, comment, upload, or content-session access, MCP, or Postgres, SQLite, and D1 parity.
+    depends_on: [PRJ-003]
+    evidence: []
+
+  - id: PRJ-011
+    kind: behavior
+    behavior: Installation administrators see every project regardless of project membership, while a project viewer cannot publish, comment, or manage that project's members.
+    owner: project-core
+    source: {file: artifact-server-product-spec.html, anchor: artifact}
+    acceptance:
+      behavior: {id: PRJ-011-B, description: "List and read a private project as an installation administrator without a membership row."}
+      failure: {id: PRJ-011-F, description: "A viewer cannot publish, comment, list members, add members, or remove members in the project."}
+    deployments: *all
+    status: proposed
+    proof_gap: The current local test covers administrator read and viewer member-listing refusal; it does not cover viewer publication or comment refusal.
+    depends_on: [PRJ-003, AUTH-001]
+    evidence: []
+
   - id: PRJ-004
     kind: release_gate
     behavior: Existing installations migrate every artifact into one default project without changing any existing identity, version bytes, link target, action record, or authorization outcome.

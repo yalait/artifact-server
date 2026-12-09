@@ -5032,7 +5032,6 @@ export class SqliteArtifactRepository implements
     }
   }
 
-  /** Add project visibility and membership; existing projects stay open. */
   #addProjectAccessControlIfMissing(): void {
     if (!this.#tableColumns("projects").includes("visibility")) {
       this.#database.exec(

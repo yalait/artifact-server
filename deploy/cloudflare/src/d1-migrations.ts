@@ -780,10 +780,6 @@ const widenRegisteredAgentsStatements = [
   "ALTER TABLE registered_agents_next RENAME TO registered_agents",
 ] as const;
 
-/**
- * Add project visibility and membership to a database created before them.
- * Existing projects stay open, matching the Postgres and SQLite migrations.
- */
 async function addProjectAccessControlIfMissing(
   database: D1Database,
 ): Promise<void> {

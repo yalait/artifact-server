@@ -1,0 +1,32 @@
+name: Fork image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag for ghcr.io/<owner>/artifact-server
+        required: true
+        default: auto-admission
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/oci/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/artifact-server:${{ inputs.tag }}

@@ -35,14 +35,17 @@ export interface ExternalIdentity {
   readonly displayName: string;
   readonly email: string;
   readonly emailVerified: boolean;
+  readonly groups?: readonly string[];
   readonly provider: string;
   readonly subject: string;
 }
 
 /** Optional automatic admission for one interactive identity provider. */
 export interface ExternalIdentityAdmissionPolicy {
+  readonly administratorGroups: readonly string[];
   readonly allowedEmailDomains: readonly string[];
   readonly provider: string;
+  readonly requiredGroups: readonly string[];
 }
 
 /** One server-side browser session after its opaque credential is verified. */

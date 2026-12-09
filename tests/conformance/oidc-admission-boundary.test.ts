@@ -44,8 +44,10 @@ describe("OIDC admission provider and credential boundaries", () => {
       dispatches: repository,
       externalApiBearerVerifier: null,
       externalIdentityAdmissionPolicy: {
+        administratorGroups: [],
         allowedEmailDomains: [],
         provider: oidcProvider,
+        requiredGroups: [],
       },
       externalMcpBearerVerifier: null,
       externalMcpOAuthVerifier: null,

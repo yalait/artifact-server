@@ -1040,7 +1040,12 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
     const [first, second] = await Promise.all([
       startExternalStorageProcess(environment, identity),
       startInProcessExternalStorageServer(environment, identity, {
-        externalIdentityAdmissionPolicy: {provider: `oidc:${oidcProvider.issuer}`, allowedEmailDomains: []},
+        externalIdentityAdmissionPolicy: {
+          administratorGroups: [],
+          allowedEmailDomains: [],
+          provider: `oidc:${oidcProvider.issuer}`,
+          requiredGroups: [],
+        },
       }),
     ]);
     try {

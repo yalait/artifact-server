@@ -21,6 +21,8 @@ const oidcEnvironmentSchema = z.object({
   ARTIFACT_SERVER_BOOTSTRAP_ADMIN_EMAIL: z.email().optional(),
   ARTIFACT_SERVER_OIDC_AUTO_ADMIT: z.string().optional(),
   ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS: z.string().optional(),
+  ARTIFACT_SERVER_OIDC_REQUIRED_GROUPS: z.string().optional(),
+  ARTIFACT_SERVER_OIDC_ADMIN_GROUPS: z.string().optional(),
   ARTIFACT_SERVER_OIDC_CLIENT_ID: z.string().min(1).optional(),
   ARTIFACT_SERVER_OIDC_ISSUER: z.string().min(1).optional(),
   ARTIFACT_SERVER_OIDC_MCP_AUDIENCE: z.string().trim().regex(/^\S+$/u, {
@@ -65,7 +67,9 @@ export async function loadOidcConfiguration(
     parsed.ARTIFACT_SERVER_OIDC_SCOPES === undefined &&
     parsed.ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM === undefined &&
     parsed.ARTIFACT_SERVER_OIDC_AUTO_ADMIT === undefined &&
-    parsed.ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS === undefined
+    parsed.ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS === undefined &&
+    parsed.ARTIFACT_SERVER_OIDC_REQUIRED_GROUPS === undefined &&
+    parsed.ARTIFACT_SERVER_OIDC_ADMIN_GROUPS === undefined
   ) {
     return null;
   }
@@ -88,6 +92,8 @@ export async function loadOidcConfiguration(
     issuer,
     parsed.ARTIFACT_SERVER_OIDC_AUTO_ADMIT,
     parsed.ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS,
+    parsed.ARTIFACT_SERVER_OIDC_REQUIRED_GROUPS,
+    parsed.ARTIFACT_SERVER_OIDC_ADMIN_GROUPS,
   );
   let configuration: OidcConfiguration = {
     applicationOrigin: requireString(parsed.ARTIFACT_SERVER_ORIGIN),
@@ -162,7 +168,9 @@ function hasBrowserLoginVariable(
     name.startsWith(prefix) && value !== undefined && (
       value.trim() !== "" ||
       name === "ARTIFACT_SERVER_OIDC_AUTO_ADMIT" ||
-      name === "ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS"
+      name === "ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS" ||
+      name === "ARTIFACT_SERVER_OIDC_REQUIRED_GROUPS" ||
+      name === "ARTIFACT_SERVER_OIDC_ADMIN_GROUPS"
     )
   );
 }

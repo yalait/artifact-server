@@ -542,10 +542,18 @@ function makeInstallationAccessService(
         dependencies.bootstrapAdministratorEmail,
       );
       const bootstrap = !hasMembers && email === bootstrapAdministratorEmail;
+      const groups = identity.groups ?? [];
+      const emailDomain = email.slice(email.lastIndexOf("@") + 1);
+      const domainAllowed = policy !== null && (
+        policy.allowedEmailDomains.length === 0 ||
+        policy.allowedEmailDomains.includes(emailDomain)
+      );
+      const groupAllowed = policy !== null && (
+        policy.requiredGroups.length === 0 ||
+        groups.some((group) => policy.requiredGroups.includes(group))
+      );
       if (!bootstrap && (
-        policy === null || !hasMembers ||
-        (policy.allowedEmailDomains.length > 0 &&
-          !policy.allowedEmailDomains.includes(email.slice(email.lastIndexOf("@") + 1)))
+        policy === null || !hasMembers || !(domainAllowed && groupAllowed)
       )) {
         return yield* Effect.fail(new IdentityAdmissionDenied({
           message: "This person has not been admitted to the Artifact Server.",
@@ -557,7 +565,11 @@ function makeInstallationAccessService(
         email,
         id: dependencies.ids.memberId(),
         installationId: dependencies.installationId,
-        role: bootstrap ? membershipRoles.administrator : membershipRoles.member,
+        role: bootstrap || (policy !== null &&
+          policy.administratorGroups.length > 0 &&
+          groups.some((group) => policy.administratorGroups.includes(group)))
+          ? membershipRoles.administrator
+          : membershipRoles.member,
       });
       member = yield* bootstrap || policy === null ? admission : admission.pipe(
         Effect.catchTag("IdentityConflict", (conflict) => Effect.gen(function*() {

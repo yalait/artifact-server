@@ -48,6 +48,7 @@ const idTokenClaimsSchema = z.looseObject({
   email_verified: z.boolean().optional(),
   family_name: z.string().optional(),
   given_name: z.string().optional(),
+  groups: z.array(z.string()).optional(),
   name: z.string().optional(),
   nonce: z.string().optional(),
   sub: z.string().trim().min(1),
@@ -211,6 +212,7 @@ export class OidcIdentityProvider implements InteractiveIdentityProvider {
         displayName: displayName(claims.data),
         email: claims.data.email,
         emailVerified: claims.data.email_verified !== false,
+        groups: claims.data.groups ?? [],
         provider: `oidc:${this.#issuer}`,
         subject,
       };

@@ -12,8 +12,8 @@ cannot keep drafts or client work separate, and an API key issued for one
 service reaches the whole installation.
 
 Per-artifact ownership was removed on purpose in `f1586f7` to simplify the
-policy. This decision adds the boundary one level up, at the project, and keeps
-artifact-level policy unchanged.
+policy. This decision adds the boundary at the project and keeps artifact-level
+policy unchanged.
 
 ## Decision
 
@@ -79,8 +79,8 @@ tools that name a project inherit the same rules.
 `requireProjectAccess` becomes project-aware and is called by artifact listing,
 creation, publication, comparison, restore, comments, and content sessions.
 Project listing filters by membership unless the principal is an administrator.
-Storage repositories keep installation scoping, and the new check runs in the
-application layer so SQLite, Postgres, and D1 behave the same.
+Storage repositories keep installation scoping. The new check runs in the
+application layer, so SQLite, Postgres, and D1 behave the same.
 
 ## Conformance
 
@@ -102,6 +102,5 @@ Existing installations need no data migration beyond the new column default.
 Project listing cost grows by one membership lookup per project, and the
 repository can filter in SQL.
 
-The policy stays closed for new private projects. A project is created open
-only because that preserves today's behaviour. Teams that need isolation switch
-the project to private and add members.
+A project is created open so existing installations keep today's behaviour.
+Teams that need isolation switch the project to private and add members.

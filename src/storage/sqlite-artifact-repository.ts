@@ -4754,7 +4754,17 @@ export class SqliteArtifactRepository implements
         installation_id TEXT NOT NULL,
         name TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        archived_at TEXT
+        archived_at TEXT,
+        visibility TEXT NOT NULL DEFAULT 'open'
+          CHECK (visibility IN ('open', 'private'))
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS project_members (
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        member_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('viewer', 'editor', 'manager')),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, member_id)
       ) STRICT;
 
       CREATE TABLE IF NOT EXISTS artifacts (
@@ -4929,6 +4939,7 @@ export class SqliteArtifactRepository implements
     this.#addSourceBindingColumnsIfMissing();
     this.#addGitHistoryMirrorTablesIfMissing();
     this.#addStagedUploadGrantIfMissing();
+    this.#addProjectAccessControlIfMissing();
     this.#database.exec(`
       CREATE INDEX IF NOT EXISTS projects_active_created
         ON projects (archived_at, created_at, id);
@@ -4941,6 +4952,24 @@ export class SqliteArtifactRepository implements
     if (!this.#tableColumns("staged_uploads").includes("grant_digest")) {
       this.#database.exec("ALTER TABLE staged_uploads ADD COLUMN grant_digest TEXT");
     }
+  }
+
+  /** Add project visibility and membership; existing projects stay open. */
+  #addProjectAccessControlIfMissing(): void {
+    if (!this.#tableColumns("projects").includes("visibility")) {
+      this.#database.exec(
+        "ALTER TABLE projects ADD COLUMN visibility TEXT NOT NULL DEFAULT 'open'",
+      );
+    }
+    this.#database.exec(`
+      CREATE TABLE IF NOT EXISTS project_members (
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        member_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('viewer', 'editor', 'manager')),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, member_id)
+      ) STRICT;
+    `);
   }
 
   #addArtifactSearchNameIfMissing(): void {

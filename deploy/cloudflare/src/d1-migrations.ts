@@ -8,7 +8,7 @@ import {defaultGitHistoryMaximumCopiedFiles} from
   "../../../src/git-history/git-history-capability.js";
 
 /** D1 schema revision required by the Cloudflare runtime. */
-export const requiredD1SchemaVersion = 10;
+export const requiredD1SchemaVersion = 11;
 
 /** SQL literal list of every action kind the ledger accepts. */
 const actionKindList = [
@@ -36,7 +36,16 @@ const schemaSql = `
     installation_id TEXT NOT NULL,
     name TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    archived_at TEXT
+    archived_at TEXT,
+    visibility TEXT NOT NULL DEFAULT 'open'
+  );
+
+  CREATE TABLE IF NOT EXISTS project_members (
+    project_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, member_id)
   );
 
   CREATE TABLE IF NOT EXISTS artifacts (
@@ -619,6 +628,7 @@ export async function migrateD1(
     await widenRegisteredAgentsIfNeeded(database);
     await addArtifactSearchNameIfMissing(database);
     await addStagedUploadGrantIfMissing(database);
+    await addProjectAccessControlIfMissing(database);
   }
   await database.batch([
     database.prepare(`
@@ -769,6 +779,31 @@ const widenRegisteredAgentsStatements = [
   "DROP TABLE registered_agents",
   "ALTER TABLE registered_agents_next RENAME TO registered_agents",
 ] as const;
+
+/**
+ * Add project visibility and membership to a database created before them.
+ * Existing projects stay open, matching the Postgres and SQLite migrations.
+ */
+async function addProjectAccessControlIfMissing(
+  database: D1Database,
+): Promise<void> {
+  const columns = await database.prepare("PRAGMA table_info(projects)")
+    .all<{name: string}>();
+  if (!columns.results.some((column) => column.name === "visibility")) {
+    await database.prepare(
+      "ALTER TABLE projects ADD COLUMN visibility TEXT NOT NULL DEFAULT 'open'",
+    ).run();
+  }
+  await database.prepare(`
+    CREATE TABLE IF NOT EXISTS project_members (
+      project_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, member_id)
+    )
+  `).run();
+}
 
 /**
  * Rebuild `registered_agents` without the closed-set kind CHECK and with the

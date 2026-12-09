@@ -660,6 +660,28 @@ const addArtifactSearchName = Effect.gen(function*() {
   );
 });
 
+const addProjectAccessControl = Effect.gen(function*() {
+  const sql = yield* SqlClient;
+  yield* sql.unsafe(
+    `ALTER TABLE projects ADD COLUMN visibility TEXT NOT NULL DEFAULT 'open'
+     CHECK (visibility IN ('open', 'private'))`,
+  );
+  yield* sql.unsafe(
+    `CREATE TABLE project_members (
+      installation_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('viewer', 'editor', 'manager')),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (installation_id, project_id, member_id),
+      FOREIGN KEY (installation_id, project_id)
+        REFERENCES projects(installation_id, id),
+      FOREIGN KEY (installation_id, member_id)
+        REFERENCES installation_members(installation_id, id)
+    )`,
+  );
+});
+
 const migrationLoader = Migrator.fromRecord({
   "0001_initial_shared_schema": initialSchema,
   "0002_project_scoped_artifacts": addProjectScope,
@@ -673,10 +695,11 @@ const migrationLoader = Migrator.fromRecord({
   "0010_agent_capabilities": widenRegisteredAgentKind,
   "0011_artifact_search_name": addArtifactSearchName,
   "0012_staged_upload_grant": addStagedUploadGrant,
+  "0013_project_access_control": addProjectAccessControl,
 });
 
 /** Schema revision required by this Artifact Server build. */
-export const requiredPostgresSchemaVersion = 12;
+export const requiredPostgresSchemaVersion = 13;
 
 /** Migration compatibility observed without changing Postgres. */
 export interface PostgresMigrationStatus {
@@ -767,6 +790,9 @@ export const readPostgresMigrationStatus = Effect.gen(function*() {
   }, {
     migration_id: 12,
     name: "staged_upload_grant",
+  }, {
+    migration_id: 13,
+    name: "project_access_control",
   }] as const;
   const observedRequiredHistory = rows.filter(
     (row) => row.migration_id <= requiredPostgresSchemaVersion,
